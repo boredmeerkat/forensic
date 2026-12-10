@@ -1,0 +1,16 @@
+# Original src files created Nov 6, 2026, 12:31 PM SAST
+[package]
+name = "forensic"
+version = "0.1.0"
+edition = "2024"
+description = "static, zero-dependency binary and file inspection engine"
+license = "GPL-3.0-only"
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
