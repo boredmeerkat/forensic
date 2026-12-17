@@ -122,7 +122,7 @@ inspect options:
   --json              machine readable output
   --brief             one line per file
   --no-hash           skip checksums and entropy
-  --hash <list>       crc32,md5,sha1,sha256,sha512 (default: all)
+  --hash <list>       crc32,md5,sha1,sha256,sha512 (default: crc32,sha1,sha256)
   --full              scan the whole file for language markers
   --all               list every archive entry (default: first 40)
   --max-read <bytes>  structural read cap (default/max: 256 MiB)
@@ -445,7 +445,7 @@ fn cmd_inspect(args: &[OsString]) -> i32 {
             "--hash" => {
                 i += 1;
                 match args.get(i).and_then(|v| v.to_str()) {
-                    Some(list) => match parse_algos(list, &Algo::all()) {
+                    Some(list) => match parse_algos(list, &Algo::default_inspect()) {
                         Ok(a) => algos = Some(a),
                         Err(e) => {
                             warnln!("forensic: {e}");
@@ -458,7 +458,7 @@ fn cmd_inspect(args: &[OsString]) -> i32 {
                     }
                 }
             }
-            s if s.starts_with("--hash=") => match parse_algos(&s[7..], &Algo::all()) {
+            s if s.starts_with("--hash=") => match parse_algos(&s[7..], &Algo::default_inspect()) {
                 Ok(a) => algos = Some(a),
                 Err(e) => {
                     warnln!("forensic: {e}");
@@ -516,7 +516,7 @@ fn cmd_inspect(args: &[OsString]) -> i32 {
     let hashes = if no_hash {
         Vec::new()
     } else {
-        algos.unwrap_or_else(|| Algo::all().to_vec())
+        algos.unwrap_or_else(|| Algo::default_inspect().to_vec())
     };
     let results: Vec<Result<Analysis, String>> = if parallel_files(&paths) {
         par::par_map(paths.len(), |i| {

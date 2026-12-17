@@ -61,6 +61,10 @@ impl Algo {
         Algo::all().into_iter().find(|a| a.digest_len() == len)
     }
 
+    pub fn default_inspect() -> [Algo; 3] {
+        [Algo::Crc32, Algo::Sha1, Algo::Sha256]
+    }
+
     pub fn all() -> [Algo; 5] {
         [
             Algo::Crc32,
