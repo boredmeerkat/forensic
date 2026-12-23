@@ -511,13 +511,15 @@ fn detect_text(sample: &[u8], len: u64) -> Magic {
     fmt(Format::Text(TextKind::Plain), "text", "text/plain")
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 fn json_valid(scan: &[u8], allow_eof: bool) -> bool {
     let mut parser = JsonParser {
         bytes: scan,
         pos: 0,
     };
     parser.skip_ws();
-    match parser.value() {
+    match parser.value(0) {
         Some(true) => {
             parser.skip_ws();
             parser.pos == scan.len()
@@ -539,11 +541,14 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn value(&mut self) -> Option<bool> {
+    fn value(&mut self, depth: usize) -> Option<bool> {
+        if depth >= MAX_JSON_DEPTH {
+            return None;
+        }
         self.skip_ws();
         match self.bytes.get(self.pos).copied()? {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' => self.object(depth),
+            b'[' => self.array(depth),
             b'"' => self.string(),
             b't' => self.literal(b"true"),
             b'f' => self.literal(b"false"),
@@ -652,7 +657,7 @@ impl<'a> JsonParser<'a> {
         Some(false)
     }
 
-    fn array(&mut self) -> Option<bool> {
+    fn array(&mut self, depth: usize) -> Option<bool> {
         self.pos += 1;
         self.skip_ws();
         if self.bytes.get(self.pos) == Some(&b']') {
@@ -660,7 +665,7 @@ impl<'a> JsonParser<'a> {
             return Some(true);
         }
         loop {
-            match self.value()? {
+            match self.value(depth + 1)? {
                 true => {}
                 false => return Some(false),
             }
@@ -683,7 +688,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn object(&mut self) -> Option<bool> {
+    fn object(&mut self, depth: usize) -> Option<bool> {
         self.pos += 1;
         self.skip_ws();
         if self.bytes.get(self.pos) == Some(&b'}') {
@@ -706,7 +711,7 @@ impl<'a> JsonParser<'a> {
                 Some(_) => return None,
                 None => return Some(false),
             }
-            match self.value()? {
+            match self.value(depth + 1)? {
                 true => {}
                 false => return Some(false),
             }
@@ -819,6 +824,20 @@ mod tests {
         assert_eq!(detect(&d, 512).format, Format::Dmg);
         assert_eq!(detect_trailer(&d[..]).unwrap().format, Format::Dmg);
         assert!(detect_trailer(b"not a disk image").is_none());
+    }
+
+    #[test]
+    fn deeply_nested_json_does_not_overflow() {
+        let deep_array = vec![b'['; 64 * 1024];
+        assert_ne!(
+            detect(&deep_array, deep_array.len() as u64).format,
+            Format::Text(TextKind::Json)
+        );
+        let deep_object = vec![b'{'; 64 * 1024];
+        assert_ne!(
+            detect(&deep_object, deep_object.len() as u64).format,
+            Format::Text(TextKind::Json)
+        );
     }
 
     #[test]

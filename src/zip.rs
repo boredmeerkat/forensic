@@ -238,6 +238,7 @@ pub fn parse_with(src: &Source, list_all: bool) -> Result<ZipInfo, String> {
 
 const VERIFY_ENTRIES: usize = 4096;
 const VERIFY_BYTES: u64 = 64 << 20;
+const MAX_DEFLATE_BLOCKS: usize = 1 << 20;
 
 fn push_suspicious(out: &mut Vec<String>, message: String) {
     if out.len() < 8 {
@@ -428,21 +429,27 @@ pub fn read_entry(src: &Source, entry: &ZipEntry, cap: usize) -> Result<Vec<u8>,
 }
 
 pub fn inflate(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
-    inflate_impl(data, cap, false).map(|(out, _, _)| out)
+    inflate_impl(data, cap, false, MAX_DEFLATE_BLOCKS).map(|(out, _, _)| out)
 }
 
 pub fn inflate_partial(data: &[u8], cap: usize) -> Result<(Vec<u8>, usize, bool), String> {
-    inflate_impl(data, cap, true)
+    inflate_impl(data, cap, true, MAX_DEFLATE_BLOCKS)
 }
 
 fn inflate_impl(
     data: &[u8],
     cap: usize,
     allow_partial: bool,
+    max_blocks: usize,
 ) -> Result<(Vec<u8>, usize, bool), String> {
     let mut br = BitReader::new(data);
     let mut out: Vec<u8> = Vec::new();
+    let mut blocks = 0usize;
     loop {
+        if blocks >= max_blocks {
+            return Err("too many deflate blocks".into());
+        }
+        blocks += 1;
         let bfinal = br.bits(1).ok_or("truncated deflate stream")?;
         let btype = br.bits(2).ok_or("truncated deflate stream")?;
         let cap_hit = match btype {
@@ -981,6 +988,41 @@ mod tests {
         assert_eq!(out, b"hello world");
         assert!(complete);
         assert!(consumed <= RAW.len());
+    }
+
+    fn empty_fixed_blocks(n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut acc = 0u32;
+        let mut bits = 0u32;
+        for i in 0..n {
+            let header = if i + 1 == n { 3u32 } else { 2u32 };
+            acc |= header << bits;
+            bits += 10;
+            while bits >= 8 {
+                out.push((acc & 0xff) as u8);
+                acc >>= 8;
+                bits -= 8;
+            }
+        }
+        if bits > 0 {
+            out.push(acc as u8);
+        }
+        out
+    }
+
+    #[test]
+    fn inflate_block_limit_is_enforced() {
+        let final_stream = empty_fixed_blocks(4);
+        assert_eq!(
+            inflate_impl(&final_stream, 1 << 20, false, 4)
+                .unwrap()
+                .0
+                .len(),
+            0
+        );
+        let over_limit = empty_fixed_blocks(5);
+        let err = inflate_impl(&over_limit, 1 << 20, false, 4).unwrap_err();
+        assert!(err.contains("deflate blocks"));
     }
 
     #[test]

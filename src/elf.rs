@@ -108,6 +108,8 @@ const DT_VERDEF: i64 = 0x6fff_fffc;
 const DT_VERDEFNUM: i64 = 0x6fff_fffd;
 const DT_FLAGS_1: i64 = 0x6fff_fffb;
 
+const MAX_VERSION_RECORDS: usize = 16 * 1024;
+
 const DF_BIND_NOW: u64 = 0x8;
 const DF_TEXTREL: u64 = 0x4;
 const DF_1_NOW: u64 = 0x1;
@@ -394,6 +396,7 @@ pub fn parse(src: &Source) -> Result<ElfInfo, String> {
     }
 
     let mut lib_versions: Vec<(String, Vec<String>)> = Vec::new();
+    let mut version_budget = MAX_VERSION_RECORDS;
     if let Some(va) = tags.iter().find(|(t, _)| *t == DT_VERNEED).map(|(_, v)| *v) {
         let count = tags
             .iter()
@@ -404,6 +407,10 @@ pub fn parse(src: &Source) -> Result<ElfInfo, String> {
         if let Some(base) = map_va(va) {
             let mut cur = base;
             for _ in 0..count {
+                if version_budget == 0 {
+                    break;
+                }
+                version_budget -= 1;
                 let vn = match src.read(cur, 16) {
                     Ok(b) if b.len() == 16 => b,
                     _ => break,
@@ -418,6 +425,10 @@ pub fn parse(src: &Source) -> Result<ElfInfo, String> {
                     break;
                 };
                 for _ in 0..cnt.min(4096) {
+                    if version_budget == 0 {
+                        break;
+                    }
+                    version_budget -= 1;
                     let va_b = match src.read(aux_off, 16) {
                         Ok(b) if b.len() == 16 => b,
                         _ => break,
@@ -463,6 +474,10 @@ pub fn parse(src: &Source) -> Result<ElfInfo, String> {
         if let Some(base) = map_va(va) {
             let mut cur = base;
             for _ in 0..count {
+                if version_budget == 0 {
+                    break;
+                }
+                version_budget -= 1;
                 let vd = match src.read(cur, 20) {
                     Ok(b) if b.len() == 20 => b,
                     _ => break,
@@ -474,6 +489,10 @@ pub fn parse(src: &Source) -> Result<ElfInfo, String> {
                     break;
                 };
                 for _ in 0..cnt.min(64) {
+                    if version_budget == 0 {
+                        break;
+                    }
+                    version_budget -= 1;
                     let a = match src.read(aux_off, 8) {
                         Ok(b) if b.len() == 8 => b,
                         _ => break,

@@ -2627,6 +2627,126 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    fn test_put_u32(d: &mut [u8], off: usize, v: u32) {
+        d[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    fn test_put_u64(d: &mut [u8], off: usize, v: u64) {
+        d[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+
+    fn elf_version_image(
+        dynstr: &[u8],
+        verneed: Option<(u64, &[u8])>,
+        verdef: Option<(u64, &[u8])>,
+    ) -> Vec<u8> {
+        let dynstr_off = 320usize;
+        let mut sections: Vec<(usize, &[u8])> = vec![(dynstr_off, dynstr)];
+        let mut cursor = dynstr_off + dynstr.len();
+        let mut tags: Vec<(u64, u64)> = vec![(5, dynstr_off as u64), (10, dynstr.len() as u64)];
+        if let Some((count, data)) = verneed {
+            cursor = (cursor + 15) & !15;
+            sections.push((cursor, data));
+            tags.push((0x6fff_fffe, cursor as u64));
+            tags.push((0x6fff_ffff, count));
+            cursor += data.len();
+        }
+        if let Some((count, data)) = verdef {
+            cursor = (cursor + 15) & !15;
+            sections.push((cursor, data));
+            tags.push((0x6fff_fffc, cursor as u64));
+            tags.push((0x6fff_fffd, count));
+            cursor += data.len();
+        }
+        tags.push((0, 0));
+        let mut d = elf64_header();
+        d[40..48].copy_from_slice(&0u64.to_le_bytes());
+        d[56..58].copy_from_slice(&2u16.to_le_bytes());
+        d.resize(cursor, 0);
+        for (off, data) in sections {
+            d[off..off + data.len()].copy_from_slice(data);
+        }
+        let file_len = d.len() as u64;
+        test_put_u32(&mut d, 64, 1);
+        test_put_u32(&mut d, 68, 6);
+        test_put_u64(&mut d, 72, 0);
+        test_put_u64(&mut d, 80, 0);
+        test_put_u64(&mut d, 96, file_len);
+        test_put_u32(&mut d, 120, 2);
+        test_put_u64(&mut d, 128, 192);
+        test_put_u64(&mut d, 152, (tags.len() * 16) as u64);
+        for (i, (tag, value)) in tags.iter().enumerate() {
+            let off = 192 + i * 16;
+            test_put_u64(&mut d, off, *tag);
+            test_put_u64(&mut d, off + 8, *value);
+        }
+        d
+    }
+
+    #[test]
+    fn elf_version_record_budget_bounds_output() {
+        let dynstr = b"\0lib.so\0GLIBC_2.0\0MY_VER\0";
+        let aux_base = 4096 * 16;
+        let mut vn = vec![0u8; aux_base * 2];
+        for i in 0..4096 {
+            let off = i * 16;
+            vn[off..off + 2].copy_from_slice(&1u16.to_le_bytes());
+            vn[off + 2..off + 4].copy_from_slice(&4096u16.to_le_bytes());
+            vn[off + 4..off + 8].copy_from_slice(&1u32.to_le_bytes());
+            vn[off + 8..off + 12].copy_from_slice(&((aux_base - off) as u32).to_le_bytes());
+            vn[off + 12..off + 16].copy_from_slice(&16u32.to_le_bytes());
+        }
+        for i in 0..4096 {
+            let off = aux_base + i * 16;
+            vn[off + 8..off + 12].copy_from_slice(&8u32.to_le_bytes());
+            vn[off + 12..off + 16].copy_from_slice(&16u32.to_le_bytes());
+        }
+        let mut vd = vec![0u8; 28];
+        vd[6..8].copy_from_slice(&1u16.to_le_bytes());
+        vd[12..16].copy_from_slice(&20u32.to_le_bytes());
+        vd[16..20].copy_from_slice(&0u32.to_le_bytes());
+        vd[20..24].copy_from_slice(&18u32.to_le_bytes());
+        vd[24..28].copy_from_slice(&0u32.to_le_bytes());
+        let image = elf_version_image(dynstr, Some((4096, &vn)), Some((1, &vd)));
+        let info = elf::parse(&Source::from_mem(image)).unwrap();
+        assert!(info.lib_versions.len() <= 4);
+        assert!(
+            info.lib_versions.iter().all(|(lib, vers)| {
+                lib == "lib.so" && vers.len() == 1 && vers[0] == "GLIBC_2.0"
+            })
+        );
+        assert!(info.own_versions.is_empty());
+    }
+
+    #[test]
+    fn elf_verdef_budget_bounds_accumulation() {
+        let mut dynstr = vec![0u8];
+        let mut names = Vec::with_capacity(4096);
+        for i in 0..4096 {
+            names.push(dynstr.len() as u32);
+            dynstr.extend_from_slice(format!("V{i}").as_bytes());
+            dynstr.push(0);
+        }
+        let stride = 52usize;
+        let mut vd = vec![0u8; 4096 * stride];
+        for i in 0..4096 {
+            let off = i * stride;
+            vd[off + 6..off + 8].copy_from_slice(&4u16.to_le_bytes());
+            vd[off + 12..off + 16].copy_from_slice(&20u32.to_le_bytes());
+            vd[off + 16..off + 20].copy_from_slice(&(stride as u32).to_le_bytes());
+            for j in 0..4 {
+                let aoff = off + 20 + j * 8;
+                vd[aoff..aoff + 4].copy_from_slice(&names[i].to_le_bytes());
+                vd[aoff + 4..aoff + 8].copy_from_slice(&8u32.to_le_bytes());
+            }
+        }
+        let image = elf_version_image(&dynstr, None, Some((4096, &vd)));
+        let info = elf::parse(&Source::from_mem(image)).unwrap();
+        assert!(!info.own_versions.is_empty());
+        assert!(info.own_versions.len() <= 3300);
+        assert!(info.own_versions.contains(&"V0".to_string()));
+    }
+
     #[test]
     fn elf_huge_header_offsets_do_not_panic() {
         let mut d = elf64_header();

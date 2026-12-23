@@ -1,7 +1,7 @@
 # Original src files created Nov 6, 2026, 12:31 PM CAT
 [package]
 name = "forensic"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "static, zero-dependency binary and file inspection engine"
 license = "GPL-3.0-only"
